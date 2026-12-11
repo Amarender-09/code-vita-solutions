@@ -1,0 +1,106 @@
+import java.io.*;
+import java.util.*;
+
+public class Main {
+    static int[] head, nxt, to, cap, level, it;
+    static int ec = 0;
+
+    static void addEdge(int u, int v, int c) {
+        to[ec] = v; cap[ec] = c; nxt[ec] = head[u]; head[u] = ec++;
+        to[ec] = u; cap[ec] = 0; nxt[ec] = head[v]; head[v] = ec++;
+    }
+
+    static boolean bfs(int s, int t, int nodes) {
+        Arrays.fill(level, -1);
+        ArrayDeque<Integer> q = new ArrayDeque<>();
+        level[s] = 0;
+        q.add(s);
+        while (!q.isEmpty()) {
+            int u = q.poll();
+            for (int e = head[u]; e != -1; e = nxt[e]) {
+                if (cap[e] > 0 && level[to[e]] < 0) {
+                    level[to[e]] = level[u] + 1;
+                    q.add(to[e]);
+                }
+            }
+        }
+        return level[t] >= 0;
+    }
+
+    static int dfs(int u, int t, int f) {
+        if (u == t) return f;
+        for (; it[u] != -1; it[u] = nxt[it[u]]) {
+            int e = it[u];
+            if (cap[e] > 0 && level[to[e]] == level[u] + 1) {
+                int d = dfs(to[e], t, Math.min(f, cap[e]));
+                if (d > 0) {
+                    cap[e] -= d;
+                    cap[e ^ 1] += d;
+                    return d;
+                }
+            }
+        }
+        return 0;
+    }
+
+    public static void main(String[] args) throws IOException {
+        BufferedReader br = new BufferedReader(new InputStreamReader(System.in));
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = br.readLine()) != null) sb.append(line).append(' ');
+        StringTokenizer st = new StringTokenizer(sb.toString());
+        int N = Integer.parseInt(st.nextToken());
+        int M = Integer.parseInt(st.nextToken());
+        int S = Integer.parseInt(st.nextToken());
+        int D = Integer.parseInt(st.nextToken());
+        int[] res = new int[N];
+        for (int i = 0; i < N; i++) res[i] = Integer.parseInt(st.nextToken());
+        int[][] roads = new int[M][5];
+        for (int i = 0; i < M; i++)
+            for (int j = 0; j < 5; j++) roads[i][j] = Integer.parseInt(st.nextToken());
+        int[] cz = new int[D], cc = new int[D];
+        for (int i = 0; i < D; i++) {
+            cz[i] = Integer.parseInt(st.nextToken());
+            cc[i] = Integer.parseInt(st.nextToken());
+        }
+        int H = Integer.parseInt(st.nextToken());
+
+        int W = H + 1;
+        int base = N * W;
+        int src = base + D, snk = src + 1;
+        int nodes = snk + 1;
+        int maxE = 2 * (N * W * 2 + M * W + D * W + D + N + 10);
+        head = new int[nodes];
+        Arrays.fill(head, -1);
+        nxt = new int[maxE]; to = new int[maxE]; cap = new int[maxE];
+        level = new int[nodes]; it = new int[nodes];
+        final int INF = 1000000;
+
+        // residents at time 0, and waiting edges (zone,t) -> (zone,t+1)
+        for (int z = 0; z < N; z++) {
+            if (res[z] > 0) addEdge(src, z * W, res[z]);
+            for (int t = 0; t < H; t++) addEdge(z * W + t, z * W + t + 1, INF);
+        }
+        // roads: one edge per entry time t < K, arriving by time H
+        for (int[] r : roads) {
+            int u = r[0] - 1, v = r[1] - 1, c = r[2], tt = r[3], k = r[4];
+            for (int t = 0; t < k && t + tt <= H; t++) {
+                addEdge(u * W + t, v * W + t + tt, c);
+            }
+        }
+        // centers: any time <= H into the center node, total capacity CAP to sink
+        for (int i = 0; i < D; i++) {
+            int z = cz[i] - 1;
+            for (int t = 0; t <= H; t++) addEdge(z * W + t, base + i, INF);
+            addEdge(base + i, snk, cc[i]);
+        }
+
+        int flow = 0;
+        while (bfs(src, snk, nodes)) {
+            System.arraycopy(head, 0, it, 0, nodes);
+            int f;
+            while ((f = dfs(src, snk, INF)) > 0) flow += f;
+        }
+        System.out.print(flow);
+    }
+}
