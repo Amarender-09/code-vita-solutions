@@ -1,0 +1,185 @@
+import java.io.*;
+import java.util.*;
+
+public class Main {
+    // priority: smaller number = higher priority
+    static final int EMERGENCY = 0, INSPECTION = 1, LANDING = 2, TAKEOFF = 3, RESERVED = 4;
+    static final int WAITING = 0, RUNNING = 1, DONE = 2, CANCELLED = 3;
+
+    static class Op {
+        String id;
+        int type, remaining, seq, end, state;
+        Op(String id, int type, int remaining, int seq) {
+            this.id = id; this.type = type; this.remaining = remaining; this.seq = seq;
+            this.state = WAITING;
+        }
+    }
+
+    static class Cmd {
+        int time, order, idx, dur;
+        String kind, id;
+    }
+
+    static List<Op> queue = new ArrayList<>();
+    static Op running = null;
+    static boolean blocked = false;
+    static int blockEnd = 0;
+    static int seqCounter = 0;
+
+    // start highest-priority waiting operation if runway is available
+    static void startNext(int t) {
+        if (blocked || running != null || queue.isEmpty()) return;
+        Op best = null;
+        for (Op o : queue) {
+            if (best == null || o.type < best.type || (o.type == best.type && o.seq < best.seq)) best = o;
+        }
+        queue.remove(best);
+        best.state = RUNNING;
+        best.end = t + best.remaining;
+        running = best;
+    }
+
+    // pause the running operation, return it to the queue with remaining time
+    static void pauseRunning(int t) {
+        if (running == null) return;
+        running.remaining = running.end - t;
+        running.state = WAITING;
+        queue.add(running);
+        running = null;
+    }
+
+    public static void main(String[] args) throws IOException {
+        BufferedReader br = new BufferedReader(new InputStreamReader(System.in));
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = br.readLine()) != null) sb.append(line).append(' ');
+        StringTokenizer st = new StringTokenizer(sb.toString());
+        if (!st.hasMoreTokens()) return;
+        int n = Integer.parseInt(st.nextToken());
+
+        List<Cmd> cmds = new ArrayList<>();
+        List<Integer> queries = new ArrayList<>();
+
+        for (int i = 0; i < n && st.hasMoreTokens(); i++) {
+            String k = st.nextToken().toUpperCase();
+            if (k.equals("T")) {
+                queries.add(Integer.parseInt(st.nextToken()));
+            } else if (k.startsWith("BLOCK")) {
+                Cmd c = new Cmd();
+                c.kind = "BLOCK"; c.order = 1; c.idx = i;
+                c.time = Integer.parseInt(st.nextToken());
+                c.dur = Integer.parseInt(st.nextToken());
+                cmds.add(c);
+            } else if (k.startsWith("CANCEL")) {
+                Cmd c = new Cmd();
+                c.kind = "CANCEL"; c.order = 0; c.idx = i;
+                c.time = Integer.parseInt(st.nextToken());
+                c.id = st.nextToken();
+                cmds.add(c);
+            } else {
+                Cmd c = new Cmd();
+                c.idx = i;
+                if (k.startsWith("EMERGENCY")) { c.kind = "EMERGENCY"; c.order = 2; }
+                else if (k.startsWith("LAND")) { c.kind = "LAND"; c.order = 3; }
+                else if (k.startsWith("TAKEOFF")) { c.kind = "TAKEOFF"; c.order = 4; }
+                else { c.kind = "RESERVE"; c.order = 5; }
+                c.time = Integer.parseInt(st.nextToken());
+                c.id = st.nextToken();
+                c.dur = Integer.parseInt(st.nextToken());
+                cmds.add(c);
+            }
+        }
+
+        if (queries.isEmpty()) return;
+
+        // sort commands by time, then command-type order, then input order
+        Collections.sort(cmds, new Comparator<Cmd>() {
+            public int compare(Cmd a, Cmd b) {
+                if (a.time != b.time) return Integer.compare(a.time, b.time);
+                if (a.order != b.order) return Integer.compare(a.order, b.order);
+                return Integer.compare(a.idx, b.idx);
+            }
+        });
+
+        List<Integer> qs = new ArrayList<>(queries);
+        Collections.sort(qs);
+        int maxT = qs.get(qs.size() - 1);
+
+        Map<String, Op> map = new HashMap<>();
+        int ci = 0, qi = 0;
+        StringBuilder out = new StringBuilder();
+
+        for (int t = 0; t <= maxT; t++) {
+            // 1. completion / block end
+            if (running != null && running.end == t) {
+                running.state = DONE;
+                if (running.type == LANDING || running.type == EMERGENCY) {
+                    queue.add(new Op(null, INSPECTION, 2, seqCounter++));
+                }
+                running = null;
+            }
+            if (blocked && blockEnd == t) blocked = false;
+            startNext(t);
+
+            // 2. commands at time t (CANCEL, BLOCK, EMERGENCY, LAND, TAKEOFF, RESERVE)
+            while (ci < cmds.size() && cmds.get(ci).time == t) {
+                Cmd c = cmds.get(ci++);
+                switch (c.kind) {
+                    case "CANCEL": {
+                        Op op = map.get(c.id);
+                        if (op != null) {
+                            if (op.state == WAITING) {
+                                queue.remove(op);
+                                op.state = CANCELLED;
+                            } else if (op.state == RUNNING) {
+                                running = null;
+                                op.state = CANCELLED;
+                            }
+                        }
+                        break;
+                    }
+                    case "BLOCK": {
+                        if (blocked) {
+                            blockEnd = Math.max(blockEnd, t + c.dur);
+                        } else {
+                            blocked = true;
+                            blockEnd = t + c.dur;
+                            pauseRunning(t);
+                        }
+                        break;
+                    }
+                    case "EMERGENCY": {
+                        Op op = new Op(c.id, EMERGENCY, c.dur, seqCounter++);
+                        map.put(c.id, op);
+                        queue.add(op);
+                        if (!blocked && running != null && running.type != EMERGENCY) {
+                            pauseRunning(t);
+                            startNext(t);
+                        }
+                        break;
+                    }
+                    default: {
+                        int type = c.kind.equals("LAND") ? LANDING
+                                 : (c.kind.equals("TAKEOFF") ? TAKEOFF : RESERVED);
+                        Op op = new Op(c.id, type, c.dur, seqCounter++);
+                        map.put(c.id, op);
+                        queue.add(op);
+                    }
+                }
+            }
+            startNext(t);
+
+            // 3. answer queries at time t
+            while (qi < qs.size() && qs.get(qi) == t) {
+                int res;
+                if (blocked) res = 3;
+                else if (running != null && (running.type == EMERGENCY || running.type == INSPECTION)) res = 3;
+                else res = 2;
+                if (out.length() > 0) out.append("\n");
+                out.append(res);
+                qi++;
+            }
+        }
+        System.out.print(out);
+    }
+}
